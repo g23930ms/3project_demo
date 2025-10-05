@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>MIDI Transposer</title>
+<script src="https://cdn.jsdelivr.net/npm/tone@14.8.39/build/Tone.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tonejs/midi@2.0.27/build/Midi.min.js"></script>
+</head>
+<body>
+<h2>MIDIツール</h2>
+
+<input type="file" id="midiFile" accept=".mid,.midi"><br><br>
+
+<label>テンポ変更:</label>
+<p>40~200BPMの範囲内で入力してください。</p>
+<input type="number" id="tempoInput" min="40" max="170" value=""> (BPM)<br><br>
+
+<label>半音移調:</label>
+<select id="semitoneShift">
+    <option value="0">0</option>
+    <option value="1">+1</option>
+    <option value="2">+2</option>
+    <option value="3">+3</option>
+    <option value="4">+4</option>
+    <option value="5">+5</option>
+    <option value="6">+6</option>
+    <option value="7">+7</option>
+    <option value="8">+8</option>
+    <option value="9">+9</option>
+    <option value="10">+10</option>
+    <option value="11">+11</option>
+    <option value="12">+12</option>
+    <option value="-1">-1</option>
+    <option value="-2">-2</option>
+</select><br><br>
+
+<label>楽器変更:</label>
+<select id="instrumentSelect">
+   <option value="0">グランドピアノ🎹</option>
+    <option value="4">クラシックピアノ🎹</option>
+    <option value="11">ヴィブラフォン</option>
+    <option value="12">マリンバ</option>
+    <option value="15">ギター🎸</option>
+    <option value="21">オルガン</option>
+    <option value="48">ストリングス🎻</option>
+    <option value="50">シンセサイザー</option>
+    <option value="61">ブラス</option>
+    <option value="73">フルート🪈</option>
+    <option value="112">ベル🔔</option>
+</select><br><br>
+
+<button id="generateBtn">生成</button><br><br>
+
+<h3>視聴</h3>
+<button id="playBtn">再生</button>
+<button id="pauseBtn">一時停止 / 再開</button>
+<button id="stopBtn">最初から再生</button>
+<button id="downloadBtn">ダウンロード</button><br><br>
+
+<input type="range" id="seekBar" min="0" max="100" value="0" step="0.01" style="width:400px;">
+
+<script>
+let midiData, processedMidi;
+let originalFileName = "";
+let sampler, part;
+let isPlaying = false;
+let duration = 0;
+let updateInterval;
+let synth;
+
+// MIDIファイル選択時
+document.getElementById("midiFile").addEventListener("change", async function(e){
+    const file = e.target.files[0];
+    if (!file) return;
+
+    originalFileName = file.name.replace(/\.mid|\.midi/i, "");
+    const arrayBuffer = await file.arrayBuffer();
+    midiData = new Midi(arrayBuffer);
+    duration = midiData.duration;
+    console.log("MIDI読み込み完了:", midiData);
+    
+    //add about tempo
+    // テンポチェック
+    if (midiData.header.tempos.length === 0) {
+        alert("このMIDIファイルにはテンポ情報が含まれていません。");
+        return;
+    }
+    // 最初のテンポを取得
+    const originalTempo = midiData.header.tempos[1].bpm;
+    console.log("元のテンポ:", originalTempo);
+    // 入力欄に元のテンポを表示
+    document.getElementById("tempoInput").value = Math.round(originalTempo);
+
+});
+
+// 生成ボタン
+document.getElementById("generateBtn").addEventListener("click", async function(){
+    if (!midiData) return alert("MIDIを読み込んでください");
+
+    const semitones = parseInt(document.getElementById("semitoneShift").value);
+    const tempo = parseInt(document.getElementById("tempoInput").value);
+    const instrument = document.getElementById("instrumentSelect").value;
+
+    // MIDIをクローンして半音移調
+    processedMidi = midiData.clone();
+    processedMidi.tracks.forEach(track => {
+        track.notes.forEach(note => {
+            note.midi = Math.min(127, Math.max(0, note.midi + semitones));
+        });
+    });
+    //楽器変更
+    processedMidi.tracks.forEach(track=>{
+        track.instrument.number=parseInt(instrument);     
+});
+
+    // add about tempo
+    // 既存のテンポ情報を削除
+    processedMidi.header.tempos = [];
+    // 先頭に新しいテンポを挿入
+    processedMidi.header.setTempo(tempo, 0);
+    // グローバル変数に保存（ダウンロード用）
+    generatedBlob = new Blob([processedMidi.toArray()], {type: "audio/midi"});
+
+    // Sampler生成
+    if (sampler) sampler.dispose();
+    sampler = new Tone.Sampler({
+    urls: {
+        "C4": "C4.mp3",
+		"D4": "D4.mp3",
+		"E4": "E4.mp3",
+		"F4": "F4.mp3",
+        "G4": "G4.mp3",
+    },
+    release: 1,
+	baseUrl: "/"+instrument+"/",
+}).toDestination();
+
+    alert("生成完了！再生ボタンで試聴できます");
+});
+
+// 再生
+document.getElementById("playBtn").addEventListener("click", async function(){
+    if (!processedMidi || !sampler) return alert("まず生成してください");
+    if(isPlaying) {
+        // 既に再生中の場合は、一時停止状態から再開する
+        if(Tone.Transport.state !== "started") {
+            Tone.Transport.start();
+        }
+        return;
+    }
+
+    await Tone.start();
+
+    if (part) part.dispose();
+
+    //add about tempo
+    const tempo = parseInt(document.getElementById("tempoInput").value) || 120;
+
+    
+   // synth = new Tone.PolySynth(Tone.Synth).toDestination();
+   // 既存の音源を破棄して新規作成
+   const instrument = document.getElementById("instrumentSelect").value;
+    if(synth) synth.dispose();
+    synth = new Tone.Sampler({
+    urls: {
+        "C4": "C4.mp3",
+		"D4": "D4.mp3",
+		"E4": "E4.mp3",
+		"F4": "F4.mp3",
+        "G4": "G4.mp3",
+    },
+    release: 1,
+	baseUrl: "./"+instrument+"/",
+}).toDestination();
+    if(part) part.dispose();
+
+    // これが新しい再生速度を決定する
+    Tone.Transport.bpm.value = tempo; 
+    
+    // MIDIファイルから最も長い再生時間（秒）を計算する
+    duration = midiData.duration; 
+
+    //元のテンポを取得
+    const originalTempo = midiData.header.tempos[0]?.bpm || 120;
+    const tempoRatio = originalTempo / tempo;
+
+    //ノートの時間をスケーリング
+    const events = [];
+    processedMidi.tracks.forEach(track => {
+        track.notes.forEach(note => {
+            events.push({
+               time: note.time * tempoRatio, //直した
+               name: note.name,
+               duration: note.duration * tempoRatio,  //直した
+               velocity: note.velocity
+           });
+        });
+    });
+    // Transportのテンポは元のテンポのまま
+    Tone.Transport.bpm.value = originalTempo;
+
+
+
+
+    part = new Tone.Part((time, note) => {
+        // velocityを使用して音の強弱を表現
+        synth.triggerAttackRelease(note.name, note.duration, time, note.velocity); 
+    }, events).start(0);
+
+    // Tone.Transport の時間をリセットし、再生開始
+    Tone.Transport.seconds = 0;
+    Tone.Transport.start();
+
+    isPlaying = true;
+    
+    //再生時間の計算    
+    const durationInBeats = midiData.durationTicks / midiData.header.ppq;
+    const newDuration = (durationInBeats / tempo) * 60; // 秒に変換
+
+
+    // 終了時間をセット
+    Tone.Transport.scheduleOnce((time) => {
+        // 再生終了時の処理を実行
+        document.getElementById("stopBtn").click(); 
+    }, `+${newDuration}`);
+
+
+    // 3. 再生バー更新
+    updateInterval = setInterval(() => {
+        const currentTime = Tone.Transport.seconds;
+        const progress = (currentTime / newDuration) * 100; // newDurationで割る
+        
+        // 再生が終了したらインターバルを停止
+        if (currentTime >= newDuration) {
+            clearInterval(updateInterval);
+            document.getElementById("seekBar").value = 100;
+        } else {
+             document.getElementById("seekBar").value = progress;
+        }
+
+    }, 50); 
+});
+
+// 一時停止 / 再開
+document.getElementById("pauseBtn").addEventListener("click", function(){
+    if (!isPlaying) return;
+    if (Tone.Transport.state === "started") {
+        Tone.Transport.pause();
+    } else {
+        Tone.Transport.start();
+    }
+});
+
+// 最初から再生
+document.getElementById("stopBtn").addEventListener("click", function(){
+    Tone.Transport.stop();
+    if (part) part.stop();
+    if (sampler) sampler.releaseAll();
+    clearInterval(updateInterval);
+    document.getElementById("seekBar").value = 0;
+    isPlaying = false;
+});
+
+// シークバー操作
+document.getElementById("seekBar").addEventListener("input", function(e){
+    if (!isPlaying) return;
+    // 新しいテンポでの総時間を計算
+    const tempo = parseInt(document.getElementById("tempoInput").value) || 120;
+    const originalTempo = midiData.header.tempos[0]?.bpm || 120;  //変更
+    const tempoRatio = originalTempo / tempo;  //変更
+    const newDuration = midiData.duration * tempoRatio;  //変更
+    
+    // 現在のシークバーの割合から、新しい再生時間 (秒) を計算
+    const newTime = (e.target.value / 100) * newDuration;
+    
+    Tone.Transport.seconds = newTime;
+});
+
+// ダウンロード
+document.getElementById("downloadBtn").addEventListener("click", function(){
+    if (!processedMidi) return alert("まず生成してください");
+
+    const semitones = parseInt(document.getElementById("semitoneShift").value);
+    const suffix = semitones >= 0 ? `+${semitones}` : `${semitones}`;
+    const tempo = parseInt(document.getElementById("tempoInput").value) || 120;
+    const newFileName = `${originalFileName}${suffix}_tempo${tempo}.mid`;
+
+    const midiArray = processedMidi.toArray();
+    const midiBlob = new Blob([new Uint8Array(midiArray)], {type: "audio/midi"});
+    const url = URL.createObjectURL(midiBlob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = newFileName;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    alert("アレンジ後のMIDIをダウンロードしました！");
+    console.log(`保存ファイル名: ${newFileName}`);
+});
+</script>
+</body>
+</html>
